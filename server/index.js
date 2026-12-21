@@ -94,7 +94,7 @@ if (process.argv.includes('--reset-password')) {
     console.log(`[team-ledger] 服务已启动: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
     console.log(`[team-ledger] 数据文件: ${DB_PATH}`);
     if (!hasPassword()) {
-      console.log('[team-ledger] 尚未设置密码：所有 API 需先通过 /api/auth/setup 设置密码并解锁。');
+      console.log('[team-ledger] 尚未设置账号：所有 API 需先通过 /api/auth/setup 设置账号密码并解锁。');
     }
     if (!fs.existsSync(dist)) {
       console.log('[team-ledger] 未找到 web/dist，请先执行 npm run build（或使用 npm run dev:web 开发模式）');

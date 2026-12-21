@@ -82,15 +82,33 @@ export function loadAuth() {
   if (!fs.existsSync(AUTH_PATH)) return null;
   try {
     state.auth = JSON.parse(fs.readFileSync(AUTH_PATH, 'utf8'));
+    // 从「仅密码」旧版平滑迁移：补一个默认账号名，不改动密钥与用户名无关的数据。
+    if (!state.auth.username) {
+      state.auth.username = 'admin';
+      fs.writeFileSync(AUTH_PATH, JSON.stringify(state.auth, null, 2), { mode: 0o600 });
+    }
     return state.auth;
   } catch {
     return null;
   }
 }
 
-/** 首次设置密码：生成主密钥并用密码封装。无恢复码——忘记密码意味着数据不可恢复 */
-export function setupPassword(password) {
-  if (hasPassword()) throw new Error('密码已设置，请勿重复初始化');
+export function getUsername() {
+  return state.auth && state.auth.username ? state.auth.username : '';
+}
+
+function normalizeUsername(raw) {
+  const u = String(raw == null ? '' : raw).trim();
+  if (!u) throw new Error('账号不能为空');
+  if (u.length > 32) throw new Error('账号最多 32 个字符');
+  if (/[\r\n\t]/.test(u)) throw new Error('账号不能包含换行或制表符');
+  return u;
+}
+
+/** 首次设置账号密码：生成主密钥并用密码封装。无恢复码——忘记密码意味着数据不可恢复 */
+export function setupAccount(username, password) {
+  if (hasPassword()) throw new Error('账号已设置，请勿重复初始化');
+  const u = normalizeUsername(username);
   if (String(password).length < 8) throw new Error('密码至少 8 位');
   fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -100,6 +118,7 @@ export function setupPassword(password) {
 
   const auth = {
     version: 1,
+    username: u,
     created_at: new Date().toISOString(),
     pw_salt: b64(pwSalt),
     pw_verifier: b64(pwMat.subarray(0, 32)),
@@ -111,18 +130,19 @@ export function setupPassword(password) {
   return { ok: true };
 }
 
-/** 用密码解锁：校验 verifier，解封主密钥 */
-export function unlockWithPassword(password) {
+/** 用账号密码解锁：账号与密码同时校验，解封主密钥 */
+export function unlockWithAccount(username, password) {
   loadAuth();
-  if (!state.auth) throw new Error('尚未设置密码');
+  if (!state.auth) throw new Error('尚未设置账号');
+  const u = String(username == null ? '' : username).trim();
   const derived = scryptSync(password, unb64(state.auth.pw_salt), 64);
   const verifier = derived.subarray(0, 32);
-  if (!safeEqual(verifier, unb64(state.auth.pw_verifier))) {
+  if (u !== state.auth.username || !safeEqual(verifier, unb64(state.auth.pw_verifier))) {
     failedAttempts++;
     derived.fill(0);
-    recordAudit({ event: 'unlock_failed', detail: '密码错误' });
+    recordAudit({ event: 'unlock_failed', detail: '账号或密码错误' });
     sleepSync(Math.min(failedAttempts * 500, 5000));
-    throw new Error('密码错误');
+    throw new Error('账号或密码错误');
   }
   try {
     state.masterKey = decryptWith(derived.subarray(32, 64), state.auth.sealed_master_pw);
@@ -132,7 +152,24 @@ export function unlockWithPassword(password) {
   }
   derived.fill(0);
   failedAttempts = 0;
-  recordAudit({ event: 'unlock', detail: '密码解锁成功' });
+  recordAudit({ event: 'unlock', detail: '账号密码解锁成功' });
+  return { ok: true };
+}
+
+/** 修改账号名：需验证当前密码；密码不变，主密钥封装无需重做 */
+export function changeUsername(username, password) {
+  loadAuth();
+  if (!state.auth) throw new Error('尚未设置账号');
+  const derived = scryptSync(password, unb64(state.auth.pw_salt), 64);
+  const ok = safeEqual(derived.subarray(0, 32), unb64(state.auth.pw_verifier));
+  derived.fill(0);
+  if (!ok) {
+    recordAudit({ event: 'username_change_failed', detail: '密码错误' });
+    throw new Error('当前密码错误');
+  }
+  state.auth.username = normalizeUsername(username);
+  fs.writeFileSync(AUTH_PATH, JSON.stringify(state.auth, null, 2), { mode: 0o600 });
+  recordAudit({ event: 'username_change', detail: '账号名已修改' });
   return { ok: true };
 }
 

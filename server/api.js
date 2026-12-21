@@ -3,7 +3,7 @@ import { ATTENDANCE_STATUSES, LEAVE_TYPES, DB_PATH } from './db.js';
 import { todayStr, addDays, inclusiveDays, localNow, resolveRange, parseDate, fmtDate } from './dates.js';
 import { seed } from './seed.js';
 import {
-  hasPassword, isUnlocked, setupPassword, unlockWithPassword, lock,
+  hasPassword, getUsername, setupAccount, unlockWithAccount, changeUsername, lock,
   createSession, verifySession, destroySession,
   encryptField, decryptField, recordAudit, getAudit, maskField,
 } from './security.js';
@@ -70,25 +70,27 @@ export function createApi(db) {
 
   /* ================= 认证（无需解锁） ================= */
   r.get('/auth/status', wrap((req, res) => {
-    // unlocked 是全局密钥状态；authenticated 才是「本浏览器会话」是否有效。
-    // 手机等新设备没有 cookie 时必须返回 false，否则前端会在 / 与 /unlock 间死循环。
+    // 状态只描述「当前请求所在的浏览器会话」，不能返回全局密钥状态：
+    // 否则一台设备解锁后，另一台无 cookie 的设备会被误判为已解锁，导致 / 与 /unlock 反复跳转。
+    const authed = verifySession(parseCookies(req).ledger_sid);
     res.json({
       has_password: hasPassword(),
-      unlocked: isUnlocked(),
-      authenticated: verifySession(parseCookies(req).ledger_sid),
+      username: getUsername(),
+      unlocked: authed,
+      authenticated: authed,
     });
   }));
 
   r.post('/auth/setup', wrap((req, res) => {
-    if (hasPassword()) throw badRequest('密码已设置');
-    const { password } = req.body || {};
-    try { setupPassword(password); } catch (e) { throw badRequest(e.message); }
+    if (hasPassword()) throw badRequest('账号已设置');
+    const { username, password } = req.body || {};
+    try { setupAccount(username, password); } catch (e) { throw badRequest(e.message); }
     res.json({ ok: true });
   }));
 
   r.post('/auth/unlock', wrap((req, res) => {
-    const { password } = req.body || {};
-    try { unlockWithPassword(password); } catch (e) { throw badRequest(e.message); }
+    const { username, password } = req.body || {};
+    try { unlockWithAccount(username, password); } catch (e) { throw badRequest(e.message); }
     const token = createSession();
     res.cookie('ledger_sid', token, { httpOnly: true, sameSite: 'strict', path: '/' });
     res.json({ ok: true });
@@ -132,6 +134,12 @@ export function createApi(db) {
     }
     next();
   });
+
+  r.put('/auth/username', wrap((req, res) => {
+    const { username, password } = req.body || {};
+    try { changeUsername(username, password); } catch (e) { throw badRequest(e.message); }
+    res.json({ ok: true, username: getUsername() });
+  }));
 
   const backup = createBackupService(db);
   backup.registerRoutes(r, wrap);
@@ -767,6 +775,61 @@ export function createApi(db) {
       leave_records: all('SELECT * FROM leave_records ORDER BY id'),
       complaints: all('SELECT * FROM complaints ORDER BY id'),
     });
+  }));
+
+  // 仅员工资料备份：敏感字段为密文，需同一套账号密码体系才能恢复明文
+  r.get('/backup/employees', wrap((req, res) => {
+    recordAudit({ event: 'employee_backup_export' });
+    res.json({
+      app: 'team-ledger',
+      kind: 'employees',
+      version: 1,
+      exported_at: localNow(),
+      employees: all('SELECT * FROM employees ORDER BY id'),
+    });
+  }));
+
+  // 仅恢复员工资料：按 id 合并覆盖，不删除员工，也不改动考勤/休班/投诉
+  r.post('/restore/employees', wrap((req, res) => {
+    const data = (req.body && req.body.data) || req.body;
+    if (!data || !Array.isArray(data.employees)) return bad(res, '员工资料备份格式不正确');
+    const ts = localNow();
+    const result = tx(() => {
+      const upsert = db.prepare(
+        `INSERT INTO employees(id, name, note, active, created_at, phone_enc, address_enc, id_number_enc, emergency_phone_enc, hire_date, leave_date, employee_no)
+         VALUES(@id,@name,@note,@active,@created_at,@phone_enc,@address_enc,@id_number_enc,@emergency_phone_enc,@hire_date,@leave_date,@employee_no)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, note=excluded.note, active=excluded.active,
+           phone_enc=excluded.phone_enc, address_enc=excluded.address_enc, id_number_enc=excluded.id_number_enc,
+           emergency_phone_enc=excluded.emergency_phone_enc, hire_date=excluded.hire_date, leave_date=excluded.leave_date, employee_no=excluded.employee_no`
+      );
+      let added = 0;
+      let updated = 0;
+      for (const e of data.employees) {
+        if (!e || typeof e !== 'object') continue;
+        const id = Number(e.id);
+        if (!Number.isInteger(id) || id <= 0) throw badRequest('员工资料包含无效的 id');
+        const exists = get('SELECT 1 AS x FROM employees WHERE id = ?', [id]);
+        upsert.run({
+          id,
+          name: String(e.name || '').trim() || `员工${id}`,
+          note: String(e.note || ''),
+          active: e.active === undefined || e.active === null || e.active === '' ? 1 : (Number(e.active) ? 1 : 0),
+          created_at: e.created_at || ts,
+          phone_enc: String(e.phone_enc || ''),
+          address_enc: String(e.address_enc || ''),
+          id_number_enc: String(e.id_number_enc || ''),
+          emergency_phone_enc: String(e.emergency_phone_enc || ''),
+          hire_date: String(e.hire_date || ''),
+          leave_date: String(e.leave_date || ''),
+          employee_no: String(e.employee_no || ''),
+        });
+        if (exists) updated++; else added++;
+      }
+      return { added, updated, total: Number(get('SELECT COUNT(*) AS c FROM employees').c) };
+    });
+    recordAudit({ event: 'employee_restore', detail: `新增${result.added} 更新${result.updated}` });
+    backup.scheduleBackup();
+    res.json({ ok: true, ...result });
   }));
 
   r.post('/restore', wrap((req, res) => {

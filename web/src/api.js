@@ -1,3 +1,6 @@
+// 防止会话失效时多个并发请求同时触发跳转，造成整页反复刷新
+let lastRedirectAt = 0;
+
 async function request(url, options = {}) {
   const res = await fetch(url, {
     ...options,
@@ -8,7 +11,10 @@ async function request(url, options = {}) {
     },
   });
   if (res.status === 401 && window.location.pathname !== '/unlock') {
-    window.location.assign('/unlock');
+    if (Date.now() - lastRedirectAt > 1000) {
+      lastRedirectAt = Date.now();
+      window.location.assign('/unlock');
+    }
     throw new Error('会话已锁定，请重新解锁');
   }
   if (!res.ok) {

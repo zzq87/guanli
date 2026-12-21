@@ -1,6 +1,7 @@
 import json, urllib.request, urllib.error, urllib.parse, sys, http.cookiejar
 
 BASE = 'http://127.0.0.1:3000'
+TEST_USERNAME = 'apitest'
 TEST_PASSWORD = 'ApiTest2026!'
 # 统一携带会话 cookie 与 CSRF 头（后端对写操作有校验）
 _cookiejar = http.cookiejar.CookieJar()
@@ -30,12 +31,12 @@ def ensure_unlocked():
     assert st == 200, f'auth/status 异常: {st} {s}'
     if s.get('has_password'):
         if not s.get('unlocked'):
-            st, r = call('POST', '/api/auth/unlock', {'password': TEST_PASSWORD})
+            st, r = call('POST', '/api/auth/unlock', {'username': s.get('username') or TEST_USERNAME, 'password': TEST_PASSWORD})
             assert st == 200, f'解锁失败: {st} {r}'
     else:
-        st, r = call('POST', '/api/auth/setup', {'password': TEST_PASSWORD})
-        assert st == 200, f'设置密码失败: {st} {r}'
-        st, r = call('POST', '/api/auth/unlock', {'password': TEST_PASSWORD})
+        st, r = call('POST', '/api/auth/setup', {'username': TEST_USERNAME, 'password': TEST_PASSWORD})
+        assert st == 200, f'设置账号密码失败: {st} {r}'
+        st, r = call('POST', '/api/auth/unlock', {'username': TEST_USERNAME, 'password': TEST_PASSWORD})
         assert st == 200, f'解锁失败: {st} {r}'
 
 ok = 0

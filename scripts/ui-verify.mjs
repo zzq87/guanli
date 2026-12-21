@@ -68,13 +68,15 @@ await send('Emulation.setDeviceMetricsOverride', desktop);
 await send('Page.navigate', { url: BASE + '/unlock' });
 await sleep(1600);
 const pwRes = await ev(`(() => {
-  const inputs = [...document.querySelectorAll('input[type=password]')];
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  const user = document.querySelector('input[autocomplete="username"]');
+  if (user) { setter.call(user, 'uitest'); user.dispatchEvent(new Event('input', { bubbles: true })); }
+  const inputs = [...document.querySelectorAll('input[type=password]')];
   setter.call(inputs[0], 'TestPass2026!'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
   setter.call(inputs[1], 'TestPass2026!'); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
   return inputs.length;
 })()`);
-check('2a 双密码输入框存在', pwRes === 2, 'count=' + pwRes);
+check('2a 账号框 + 双密码输入框存在', pwRes === 2, 'count=' + pwRes);
 await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('设置并解锁')).click()`);
 await sleep(2600);
 check('2b setup+unlock 后进入首页', (await ev('location.pathname')) === '/' && (await ev(`document.body.innerText.includes('数据面板')`)), 'path=' + (await ev('location.pathname')));

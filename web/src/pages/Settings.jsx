@@ -234,11 +234,15 @@ export default function Settings() {
   const [modal, setModal] = useState({ open: false, editing: null });
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
+  const empFileRef = useRef(null);
 
   const [backups, setBackups] = useState({ list: [], settings: { auto_backup: false, retention: 7 } });
   const [backupSettings, setBackupSettings] = useState({ auto_backup: false, retention: 7 });
   const [savingSettings, setSavingSettings] = useState(false);
   const [audit, setAudit] = useState([]);
+  const [accountName, setAccountName] = useState('');
+  const [newAccountName, setNewAccountName] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
 
   const load = async () => {
     try {
@@ -273,10 +277,28 @@ export default function Settings() {
     }
   };
 
+  const saveAccountName = async () => {
+    if (!newAccountName.trim()) return toast('请输入新账号名', 'error');
+    if (!accountPassword) return toast('请输入当前密码', 'error');
+    setBusy(true);
+    try {
+      const r = await api.put('/api/auth/username', { username: newAccountName.trim(), password: accountPassword });
+      setAccountName(r.username);
+      setNewAccountName('');
+      setAccountPassword('');
+      toast('账号名已修改');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     load();
     loadBackups();
     loadAudit();
+    api.get('/api/auth/status').then((s) => setAccountName(s && s.username ? s.username : '')).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -332,6 +354,40 @@ export default function Settings() {
       if (!ok) return;
       const res = await api.post('/api/restore', { data });
       toast(`恢复完成：成员 ${res.counts.employees}、考勤 ${res.counts.attendance}、休班 ${res.counts.leaves}、投诉 ${res.counts.complaints}`);
+      load();
+    } catch (err) {
+      toast(err.message === 'Unexpected token' ? '备份文件解析失败' : err.message, 'error');
+    }
+  };
+
+  // 仅备份员工资料
+  const backupEmployees = async () => {
+    setBusy(true);
+    try {
+      const data = await api.get('/api/backup/employees');
+      downloadBlob(`员工资料备份_${todayStr()}.json`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      toast(`已导出员工资料（${data.employees.length} 人）`);
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onPickEmployeeFile = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!data || !Array.isArray(data.employees)) {
+        return toast('文件不是有效的员工资料备份', 'error');
+      }
+      if (!window.confirm(
+        `将按编号导入 ${data.employees.length} 位员工资料：\n已有编号 → 覆盖该员工资料；新编号 → 新增员工。\n不会删除现有员工，也不会改动考勤、休班、投诉记录。\n\n确定继续吗？`
+      )) return;
+      const res = await api.post('/api/restore/employees', { data });
+      toast(`员工资料导入完成：新增 ${res.added}、更新 ${res.updated}`);
       load();
     } catch (err) {
       toast(err.message === 'Unexpected token' ? '备份文件解析失败' : err.message, 'error');
@@ -484,6 +540,26 @@ export default function Settings() {
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <div className="space-y-4">
+            {/* 账号安全 */}
+            <div className="card p-4">
+              <h2 className="text-sm font-semibold text-slate-700 mb-3">账号安全</h2>
+              <div className="rounded-xl bg-slate-50 px-3 py-2.5 text-xs text-slate-500 mb-3">
+                当前账号：<span className="font-semibold text-slate-800">{accountName || '—'}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="label">新账号名</label>
+                  <input className="input" placeholder="输入新账号名" value={newAccountName} onChange={(e) => setNewAccountName(e.target.value)} />
+                </div>
+                <div>
+                  <label className="label">当前密码</label>
+                  <input type="password" className="input" autoComplete="current-password" placeholder="验证后生效" value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} />
+                </div>
+              </div>
+              <button className="btn-secondary mt-3" onClick={saveAccountName} disabled={busy}>修改账号名</button>
+              <p className="mt-2 text-[11px] text-slate-400">仅改账号名，密码不变。忘记密码仍需在本机清空数据重来。</p>
+            </div>
+
             {/* 数据概览 */}
             <div className="card p-4">
               <h2 className="text-sm font-semibold text-slate-700 mb-3">数据概览</h2>
@@ -536,6 +612,23 @@ export default function Settings() {
               <button className="btn-primary mt-3" onClick={saveBackupSettings} disabled={savingSettings}>
                 {savingSettings ? '保存中…' : '保存设置'}
               </button>
+            </div>
+
+            {/* 仅员工资料备份与恢复 */}
+            <div className="card p-4">
+              <h2 className="text-sm font-semibold text-slate-700 mb-3">员工资料单独备份</h2>
+              <div className="flex flex-col gap-2">
+                <button className="btn-secondary justify-start" onClick={backupEmployees} disabled={busy}>
+                  <IconDownload className="w-4 h-4" />导出员工资料（JSON）
+                </button>
+                <button className="btn-secondary justify-start" onClick={() => empFileRef.current && empFileRef.current.click()} disabled={busy}>
+                  <IconUpload className="w-4 h-4" />导入员工资料备份
+                </button>
+                <input ref={empFileRef} type="file" accept=".json,application/json" className="hidden" onChange={onPickEmployeeFile} />
+              </div>
+              <p className="mt-3 text-[11px] leading-relaxed text-slate-400">
+                仅含成员名册（含手机号、身份证等密文），不含考勤/休班/投诉；恢复按员工编号合并，不删除员工、不动其他记录。密文需在同一账号密码体系下才能解开。
+              </p>
             </div>
 
             {/* 原有：全量备份与恢复 */}

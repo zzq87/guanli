@@ -5,6 +5,7 @@ import { api } from '../api.js';
 export default function Unlock() {
   const navigate = useNavigate();
   const [mode, setMode] = useState(null); // 'setup' | 'unlock' | null
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
@@ -22,6 +23,7 @@ export default function Unlock() {
           return;
         }
         setMode(s && s.has_password ? 'unlock' : 'setup');
+        if (s && s.username) setUsername(s.username);
       })
       .catch(() => {
         // 认证接口尚未就绪时默认进入首次设置，保证页面可渲染
@@ -33,6 +35,10 @@ export default function Unlock() {
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+    if (!username.trim()) {
+      setError('请输入账号');
+      return;
+    }
     if (!password) {
       setError('请输入密码');
       return;
@@ -49,8 +55,8 @@ export default function Unlock() {
     }
     setBusy(true);
     try {
-      if (mode === 'setup') await api.post('/api/auth/setup', { password });
-      await api.post('/api/auth/unlock', { password });
+      if (mode === 'setup') await api.post('/api/auth/setup', { username: username.trim(), password });
+      await api.post('/api/auth/unlock', { username: username.trim(), password });
       navigate('/', { replace: true });
     } catch (err) {
       setError(err.message || '操作失败，请重试');
@@ -77,15 +83,26 @@ export default function Unlock() {
             <form onSubmit={submit}>
               <h2 className="text-base font-semibold text-slate-800">{isSetup ? '首次设置密码' : '输入密码解锁'}</h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                {isSetup ? '请设置一个至少 8 位的密码，用于保护本机敏感数据。' : '请输入密码以访问成员资料与系统设置。'}
+                {isSetup ? '请设置账号名与至少 8 位的密码，用于保护本机敏感数据。' : '请输入账号与密码以访问成员资料与系统设置。'}
               </p>
 
               <div className="mt-5 space-y-4">
                 <div>
+                  <label className="label">{isSetup ? '设置账号' : '账号'}</label>
+                  <input
+                    type="text"
+                    autoFocus
+                    autoComplete="username"
+                    className="input"
+                    placeholder="输入账号名"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                  />
+                </div>
+                <div>
                   <label className="label">{isSetup ? '设置密码' : '密码'}</label>
                   <input
                     type="password"
-                    autoFocus
                     autoComplete={isSetup ? 'new-password' : 'current-password'}
                     className="input"
                     placeholder={isSetup ? '至少 8 位' : '请输入密码'}
