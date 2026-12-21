@@ -70,7 +70,13 @@ export function createApi(db) {
 
   /* ================= 认证（无需解锁） ================= */
   r.get('/auth/status', wrap((req, res) => {
-    res.json({ has_password: hasPassword(), unlocked: isUnlocked() });
+    // unlocked 是全局密钥状态；authenticated 才是「本浏览器会话」是否有效。
+    // 手机等新设备没有 cookie 时必须返回 false，否则前端会在 / 与 /unlock 间死循环。
+    res.json({
+      has_password: hasPassword(),
+      unlocked: isUnlocked(),
+      authenticated: verifySession(parseCookies(req).ledger_sid),
+    });
   }));
 
   r.post('/auth/setup', wrap((req, res) => {
@@ -97,17 +103,23 @@ export function createApi(db) {
 
   /* ================= 解锁 + 本地来源校验中间件 ================= */
   const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+  // HOST=0.0.0.0 时允许局域网 IP 访问；仍要求 Origin 与 Host 同源，保留 CSRF 防护。
+  const LAN_MODE = String(process.env.HOST || '127.0.0.1') === '0.0.0.0';
   r.use((req, res, next) => {
     if (!verifySession(parseCookies(req).ledger_sid)) {
       return res.status(401).json({ error: '请先解锁' });
     }
     if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
       const host = String(req.get('host') || '').split(':')[0].toLowerCase();
-      if (!ALLOWED_HOSTS.has(host)) return res.status(403).json({ error: '禁止的访问来源' });
+      if (!LAN_MODE && !ALLOWED_HOSTS.has(host)) return res.status(403).json({ error: '禁止的访问来源' });
       const origin = req.get('origin');
       if (origin) {
         try {
-          if (!ALLOWED_HOSTS.has(new URL(origin).hostname.toLowerCase())) {
+          const originHost = new URL(origin).hostname.toLowerCase();
+          if (!LAN_MODE && !ALLOWED_HOSTS.has(originHost)) {
+            return res.status(403).json({ error: '禁止的访问来源' });
+          }
+          if (LAN_MODE && originHost !== host) {
             return res.status(403).json({ error: '禁止的访问来源' });
           }
         } catch {

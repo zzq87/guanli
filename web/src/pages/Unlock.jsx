@@ -15,7 +15,9 @@ export default function Unlock() {
     api.get('/api/auth/status')
       .then((s) => {
         if (!alive) return;
-        if (s && s.unlocked) {
+        // 只有「本会话已认证」才跳首页；全局 unlocked 不代表手机端已解锁。
+        const ok = s && (s.authenticated === true || (s.authenticated === undefined && s.unlocked === true));
+        if (ok) {
           navigate('/', { replace: true });
           return;
         }

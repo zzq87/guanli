@@ -19,7 +19,9 @@ function RequireUnlock({ children }) {
     api.get('/api/auth/status')
       .then((s) => {
         if (!alive) return;
-        if (s && s.unlocked === false) navigate('/unlock', { replace: true });
+        // authenticated 是本次会话是否有效；unlocked 只是全局密钥状态。
+        // 只看 unlocked 会让未持有 cookie 的设备在 / 和 /unlock 之间反复跳转。
+        if (s && (s.authenticated === false || s.unlocked === false)) navigate('/unlock', { replace: true });
       })
       .catch(() => {
         // 认证接口未就绪时不阻断页面，保证兼容旧后端
