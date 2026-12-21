@@ -1,5 +1,6 @@
-import { NavLink, Outlet } from 'react-router-dom';
-import { IconDashboard, IconCalendar, IconLeave, IconComplaint, IconSettings } from './Icons.jsx';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { IconDashboard, IconCalendar, IconLeave, IconComplaint, IconSettings, IconLock } from './Icons.jsx';
+import { api } from '../api.js';
 
 const NAV = [
   { to: '/', label: '数据面板', short: '面板', icon: IconDashboard, end: true },
@@ -22,6 +23,17 @@ function Brand() {
 }
 
 export default function Layout() {
+  const navigate = useNavigate();
+
+  const lockNow = async () => {
+    try {
+      await api.post('/api/auth/lock', {});
+    } catch {
+      // 即便锁定请求失败也跳转到解锁页
+    }
+    navigate('/unlock', { replace: true });
+  };
+
   return (
     <div className="min-h-screen bg-slate-50">
       {/* 移动端顶栏 */}
@@ -30,7 +42,14 @@ export default function Layout() {
           <div className="h-8 w-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm">台</div>
           <div className="text-[15px] font-semibold text-slate-800">团队台账</div>
         </div>
-        <span className="text-[11px] text-slate-400">个人记录版</span>
+        <button
+          onClick={lockNow}
+          className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 active:bg-slate-100"
+          aria-label="锁定台账"
+        >
+          <IconLock className="w-4 h-4" />
+          锁定
+        </button>
       </header>
 
       {/* 桌面端固定侧边栏 */}
@@ -55,10 +74,19 @@ export default function Layout() {
             </NavLink>
           ))}
         </nav>
-        <div className="px-5 py-4 border-t border-slate-100 text-[11px] leading-relaxed text-slate-400">
-          本地存储 · 数据在
-          <br />
-          <span className="text-slate-500">data/app.db</span>
+        <div className="px-4 py-4 border-t border-slate-100">
+          <p className="text-[11px] leading-relaxed text-slate-400 mb-2.5">
+            安全提示：空闲 30 分钟将自动锁定；离开时建议手动锁定，避免他人查看本机敏感数据。
+          </p>
+          <button onClick={lockNow} className="btn-secondary w-full justify-center text-xs py-2">
+            <IconLock className="w-[15px] h-[15px]" />
+            锁定台账
+          </button>
+          <div className="mt-3 text-[11px] leading-relaxed text-slate-400">
+            本地存储 · 数据在
+            <br />
+            <span className="text-slate-500">data/app.db</span>
+          </div>
         </div>
       </aside>
 

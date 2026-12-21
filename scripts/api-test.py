@@ -1,17 +1,21 @@
-import json, urllib.request, urllib.error, urllib.parse, sys
+import json, urllib.request, urllib.error, urllib.parse, sys, http.cookiejar
 
 BASE = 'http://127.0.0.1:3000'
+TEST_PASSWORD = 'ApiTest2026!'
+# 统一携带会话 cookie 与 CSRF 头（后端对写操作有校验）
+_cookiejar = http.cookiejar.CookieJar()
+_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cookiejar))
 
 def call(method, path, body=None, raw=False):
     url = BASE + path
     data = None
-    headers = {}
+    headers = {'X-Requested-With': 'XMLHttpRequest'}
     if body is not None:
         data = json.dumps(body).encode('utf-8')
         headers['Content-Type'] = 'application/json'
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req) as r:
+        with _opener.open(req) as r:
             content = r.read()
             if raw:
                 return r.status, r.headers.get('Content-Type'), content
@@ -19,6 +23,20 @@ def call(method, path, body=None, raw=False):
     except urllib.error.HTTPError as e:
         body = e.read().decode('utf-8', 'replace')
         return (e.code, None, body) if raw else (e.code, body)
+
+def ensure_unlocked():
+    """测试前确保处于解锁态：未设密码则设置测试密码，已设密码则用测试密码解锁。"""
+    st, s = call('GET', '/api/auth/status')
+    assert st == 200, f'auth/status 异常: {st} {s}'
+    if s.get('has_password'):
+        if not s.get('unlocked'):
+            st, r = call('POST', '/api/auth/unlock', {'password': TEST_PASSWORD})
+            assert st == 200, f'解锁失败: {st} {r}'
+    else:
+        st, r = call('POST', '/api/auth/setup', {'password': TEST_PASSWORD})
+        assert st == 200, f'设置密码失败: {st} {r}'
+        st, r = call('POST', '/api/auth/unlock', {'password': TEST_PASSWORD})
+        assert st == 200, f'解锁失败: {st} {r}'
 
 ok = 0
 fail = 0
@@ -30,6 +48,9 @@ def check(name, cond, extra=''):
     else:
         fail += 1
         print(f'FAIL  {name}  {extra}')
+
+# 0. 认证：解锁后所有业务接口可用
+ensure_unlocked()
 
 # 1. static & SPA fallback
 st, ct, body = call('GET', '/', raw=True)

@@ -2,6 +2,12 @@ import express from 'express';
 import { ATTENDANCE_STATUSES, LEAVE_TYPES, DB_PATH } from './db.js';
 import { todayStr, addDays, inclusiveDays, localNow, resolveRange, parseDate, fmtDate } from './dates.js';
 import { seed } from './seed.js';
+import {
+  hasPassword, isUnlocked, setupPassword, unlockWithPassword, lock,
+  createSession, verifySession, destroySession,
+  encryptField, decryptField, recordAudit, getAudit, maskField,
+} from './security.js';
+import { createBackupService } from './backup.js';
 
 export function createApi(db) {
   const r = express.Router();
@@ -33,17 +39,160 @@ export function createApi(db) {
       if (msg.includes('UNIQUE')) {
         return res.status(400).json({ error: '数据重复：该记录已存在' });
       }
-      res.status(500).json({ error: e.message || '服务器内部错误' });
+      const status = e.status || 500;
+      return res.status(status).json({ error: status === 500 ? '服务器内部错误' : (msg || '请求失败') });
     }
   };
 
   const bad = (res, msg) => res.status(400).json({ error: msg });
+  const badRequest = (msg) => Object.assign(new Error(msg), { status: 400 });
+
+  // express4 默认不解析 cookie，这里手动读取
+  function parseCookies(req) {
+    const out = {};
+    const header = req.headers.cookie || '';
+    for (const part of header.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx < 0) continue;
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
+    }
+    return out;
+  }
 
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
   function isValidDate(s) {
     if (typeof s !== 'string' || !DATE_RE.test(s)) return false;
     const d = parseDate(s);
     return !Number.isNaN(d.getTime()) && fmtDate(d) === s;
+  }
+
+  /* ================= 认证（无需解锁） ================= */
+  r.get('/auth/status', wrap((req, res) => {
+    res.json({ has_password: hasPassword(), unlocked: isUnlocked() });
+  }));
+
+  r.post('/auth/setup', wrap((req, res) => {
+    if (hasPassword()) throw badRequest('密码已设置');
+    const { password } = req.body || {};
+    try { setupPassword(password); } catch (e) { throw badRequest(e.message); }
+    res.json({ ok: true });
+  }));
+
+  r.post('/auth/unlock', wrap((req, res) => {
+    const { password } = req.body || {};
+    try { unlockWithPassword(password); } catch (e) { throw badRequest(e.message); }
+    const token = createSession();
+    res.cookie('ledger_sid', token, { httpOnly: true, sameSite: 'strict', path: '/' });
+    res.json({ ok: true });
+  }));
+
+  r.post('/auth/lock', wrap((req, res) => {
+    destroySession(parseCookies(req).ledger_sid);
+    lock();
+    res.clearCookie('ledger_sid', { path: '/' });
+    res.json({ ok: true });
+  }));
+
+  /* ================= 解锁 + 本地来源校验中间件 ================= */
+  const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+  r.use((req, res, next) => {
+    if (!verifySession(parseCookies(req).ledger_sid)) {
+      return res.status(401).json({ error: '请先解锁' });
+    }
+    if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+      const host = String(req.get('host') || '').split(':')[0].toLowerCase();
+      if (!ALLOWED_HOSTS.has(host)) return res.status(403).json({ error: '禁止的访问来源' });
+      const origin = req.get('origin');
+      if (origin) {
+        try {
+          if (!ALLOWED_HOSTS.has(new URL(origin).hostname.toLowerCase())) {
+            return res.status(403).json({ error: '禁止的访问来源' });
+          }
+        } catch {
+          return res.status(403).json({ error: '禁止的访问来源' });
+        }
+      }
+      if (req.get('x-requested-with') !== 'XMLHttpRequest') {
+        return res.status(403).json({ error: '缺少必要的请求头' });
+      }
+    }
+    next();
+  });
+
+  const backup = createBackupService(db);
+  backup.registerRoutes(r, wrap);
+
+  /* ================= 员工资料校验工具 ================= */
+  const PHONE_RE = /^1[3-9]\d{9}$/;
+  function validateIdNumber(s) {
+    if (!/^\d{17}[\dXx]$/.test(s)) return false;
+    const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+    const codes = ['1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'];
+    let sum = 0;
+    for (let i = 0; i < 17; i++) sum += Number(s[i]) * weights[i];
+    return codes[sum % 11] === s[17].toUpperCase();
+  }
+
+  // 敏感字段：未提供则保留原密文；提供空串则清空；否则加密后存储
+  function buildEmployee(body, cur) {
+    const isNew = !cur;
+    const pick = (key, def) => {
+      if (body[key] !== undefined) return String(body[key] == null ? '' : body[key]).trim();
+      return isNew ? def : cur[key];
+    };
+    const name = pick('name', '');
+    if (!name) return { error: '姓名不能为空' };
+    const note = pick('note', '');
+    const employee_no = pick('employee_no', '');
+    const hire_date = pick('hire_date', '');
+    const leave_date = pick('leave_date', '');
+    const active = body.active !== undefined ? (body.active ? 1 : 0) : (isNew ? 1 : cur.active);
+
+    const phone = body.phone !== undefined ? String(body.phone == null ? '' : body.phone).trim() : null;
+    const idNumber = body.id_number !== undefined ? String(body.id_number == null ? '' : body.id_number).trim() : null;
+    if (phone && !PHONE_RE.test(phone)) return { error: '手机号格式不正确（应为 11 位手机号）' };
+    if (idNumber && !validateIdNumber(idNumber)) return { error: '身份证号格式不正确（应为 18 位且校验位正确）' };
+    if (hire_date && !isValidDate(hire_date)) return { error: '入职日期格式不正确' };
+    if (leave_date && !isValidDate(leave_date)) return { error: '离职日期格式不正确' };
+    if (leave_date && hire_date && leave_date < hire_date) return { error: '离职日期不能早于入职日期' };
+    if (employee_no) {
+      const dup = get('SELECT id FROM employees WHERE employee_no = ? AND id != ?', [employee_no, isNew ? 0 : cur.id]);
+      if (dup) return { error: '工号已存在' };
+    }
+    const enc = (key, plain) => body[key] === undefined
+      ? (isNew ? '' : cur[key + '_enc'])
+      : (plain ? encryptField(plain) : '');
+    return {
+      name, note, employee_no, hire_date, leave_date, active,
+      phone_enc: enc('phone', phone),
+      address_enc: enc('address', body.address === undefined ? null : String(body.address == null ? '' : body.address).trim()),
+      id_number_enc: enc('id_number', idNumber),
+      emergency_phone_enc: enc('emergency_phone', body.emergency_phone === undefined ? null : String(body.emergency_phone == null ? '' : body.emergency_phone).trim()),
+    };
+  }
+
+  // 对外输出：绝不返回明文或 *_enc
+  function publicEmployee(e) {
+    return {
+      id: e.id,
+      name: e.name,
+      note: e.note,
+      active: Number(e.active) === 1,
+      record_count: e.record_count === undefined ? 0 : e.record_count,
+      employee_no: e.employee_no || '',
+      hire_date: e.hire_date || '',
+      leave_date: e.leave_date || '',
+      phone_masked: maskField('phone', decryptField(e.phone_enc)),
+      address_masked: maskField('address', decryptField(e.address_enc)),
+      id_number_masked: maskField('id_number', decryptField(e.id_number_enc)),
+      emergency_phone_masked: maskField('emergency_phone', decryptField(e.emergency_phone_enc)),
+      has_phone: !!e.phone_enc,
+      has_address: !!e.address_enc,
+      has_id_number: !!e.id_number_enc,
+      has_emergency_phone: !!e.emergency_phone_enc,
+    };
   }
 
   /* ================= 成员 ================= */
@@ -54,28 +203,33 @@ export function createApi(db) {
        FROM employees e ${includeAll ? '' : 'WHERE e.active = 1'}
        ORDER BY e.id`
     );
-    res.json(rows);
+    res.json(rows.map(publicEmployee));
   }));
 
   r.post('/employees', wrap((req, res) => {
-    const { name, note = '' } = req.body || {};
-    if (!name || !String(name).trim()) return bad(res, '姓名不能为空');
-    const info = run('INSERT INTO employees(name, note, active, created_at) VALUES(?,?,1,?)', [
-      String(name).trim(), String(note).trim(), localNow(),
-    ]);
-    res.json(get('SELECT * FROM employees WHERE id = ?', [Number(info.lastInsertRowid)]));
+    const f = buildEmployee(req.body || {}, null);
+    if (f.error) return bad(res, f.error);
+    const info = run(
+      `INSERT INTO employees(name, note, active, created_at, phone_enc, address_enc, id_number_enc, emergency_phone_enc, hire_date, leave_date, employee_no)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      [f.name, f.note, f.active, localNow(), f.phone_enc, f.address_enc, f.id_number_enc, f.emergency_phone_enc, f.hire_date, f.leave_date, f.employee_no]
+    );
+    backup.scheduleBackup();
+    res.json(publicEmployee(get('SELECT * FROM employees WHERE id = ?', [Number(info.lastInsertRowid)])));
   }));
 
   r.put('/employees/:id', wrap((req, res) => {
     const id = Number(req.params.id);
     const cur = get('SELECT * FROM employees WHERE id = ?', [id]);
     if (!cur) return res.status(404).json({ error: '成员不存在' });
-    const { name = cur.name, note = cur.note, active = cur.active } = req.body || {};
-    if (!String(name).trim()) return bad(res, '姓名不能为空');
-    run('UPDATE employees SET name=?, note=?, active=? WHERE id=?', [
-      String(name).trim(), String(note).trim(), active ? 1 : 0, id,
-    ]);
-    res.json(get('SELECT * FROM employees WHERE id = ?', [id]));
+    const f = buildEmployee(req.body || {}, cur);
+    if (f.error) return bad(res, f.error);
+    run(
+      `UPDATE employees SET name=?, note=?, active=?, phone_enc=?, address_enc=?, id_number_enc=?, emergency_phone_enc=?, hire_date=?, leave_date=?, employee_no=? WHERE id=?`,
+      [f.name, f.note, f.active, f.phone_enc, f.address_enc, f.id_number_enc, f.emergency_phone_enc, f.hire_date, f.leave_date, f.employee_no, id]
+    );
+    backup.scheduleBackup();
+    res.json(publicEmployee(get('SELECT * FROM employees WHERE id = ?', [id])));
   }));
 
   r.delete('/employees/:id', wrap((req, res) => {
@@ -83,8 +237,27 @@ export function createApi(db) {
     const cur = get('SELECT * FROM employees WHERE id = ?', [id]);
     if (!cur) return res.status(404).json({ error: '成员不存在' });
     run('DELETE FROM employees WHERE id = ?', [id]);
+    backup.scheduleBackup();
     res.json({ ok: true });
   }));
+
+  // 按需查看完整值：只返回请求的明文字段，并写审计（绝不记录明文）
+  r.get('/employees/:id/reveal', wrap((req, res) => {
+    const id = Number(req.params.id);
+    const cur = get('SELECT * FROM employees WHERE id = ?', [id]);
+    if (!cur) return res.status(404).json({ error: '成员不存在' });
+    const fields = String(req.query.fields || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const allowed = new Set(['phone', 'address', 'id_number', 'emergency_phone']);
+    const out = {};
+    for (const f of fields) {
+      if (!allowed.has(f)) continue;
+      out[f] = decryptField(cur[f + '_enc']);
+      recordAudit({ event: 'reveal', employee_id: id, field: f });
+    }
+    res.json(out);
+  }));
+
+  r.get('/audit', wrap((req, res) => res.json(getAudit())));
 
   /* ================= 考勤 ================= */
   function upsertAttendance(employeeId, date, status, note, ts, leaveId = null) {
@@ -115,6 +288,7 @@ export function createApi(db) {
     const emp = get('SELECT id FROM employees WHERE id = ?', [Number(employee_id)]);
     if (!emp) return bad(res, '成员不存在');
     upsertAttendance(Number(employee_id), date, status, String(note).trim(), localNow());
+    backup.scheduleBackup();
     res.json(get(
       `SELECT a.*, e.name AS employee_name FROM attendance a JOIN employees e ON e.id = a.employee_id
        WHERE a.employee_id = ? AND a.date = ?`, [Number(employee_id), date]
@@ -150,6 +324,7 @@ export function createApi(db) {
         }
       }
     });
+    backup.scheduleBackup();
     res.json({ ok: true, affected, skipped });
   }));
 
@@ -160,6 +335,7 @@ export function createApi(db) {
     const { status = cur.status, note = cur.note } = req.body || {};
     if (!ATTENDANCE_STATUSES.includes(status)) return bad(res, '状态不合法');
     run('UPDATE attendance SET status = ?, note = ?, updated_at = ? WHERE id = ?', [status, String(note).trim(), localNow(), id]);
+    backup.scheduleBackup();
     res.json(get('SELECT a.*, e.name AS employee_name FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE a.id = ?', [id]));
   }));
 
@@ -168,6 +344,7 @@ export function createApi(db) {
     const cur = get('SELECT id FROM attendance WHERE id = ?', [id]);
     if (!cur) return res.status(404).json({ error: '考勤记录不存在' });
     run('DELETE FROM attendance WHERE id = ?', [id]);
+    backup.scheduleBackup();
     res.json({ ok: true });
   }));
 
@@ -221,6 +398,7 @@ export function createApi(db) {
       id = Number(info.lastInsertRowid);
       if (sync) syncLeaveAttendance(Number(employee_id), start_date, end_date, type, id);
     });
+    backup.scheduleBackup();
     res.json(get('SELECT l.*, e.name AS employee_name FROM leave_records l JOIN employees e ON e.id = l.employee_id WHERE l.id = ?', [id]));
   }));
 
@@ -249,6 +427,7 @@ export function createApi(db) {
       run('DELETE FROM attendance WHERE leave_id = ?', [id]);
       if (sync) syncLeaveAttendance(employee_id, start_date, end_date, type, id);
     });
+    backup.scheduleBackup();
     res.json(get('SELECT l.*, e.name AS employee_name FROM leave_records l JOIN employees e ON e.id = l.employee_id WHERE l.id = ?', [id]));
   }));
 
@@ -261,6 +440,7 @@ export function createApi(db) {
       // 只清理由这条休班记录自动标记的考勤，不影响手工登记或其它休班记录的考勤
       run('DELETE FROM attendance WHERE leave_id = ?', [id]);
     });
+    backup.scheduleBackup();
     res.json({ ok: true });
   }));
 
@@ -306,6 +486,7 @@ export function createApi(db) {
       'INSERT INTO complaints(customer_name, employee_id, happened_at, content, note, created_at, updated_at) VALUES(?,?,?,?,?,?,?)',
       [String(customer_name).trim(), emp.value, happened, String(content).trim(), String(note).trim(), ts, ts]
     );
+    backup.scheduleBackup();
     res.json(getComplaint(Number(info.lastInsertRowid)));
   }));
 
@@ -327,6 +508,7 @@ export function createApi(db) {
       'UPDATE complaints SET customer_name=?, employee_id=?, happened_at=?, content=?, note=?, updated_at=? WHERE id=?',
       [customer_name, emp.value, happened_at, content, note, localNow(), id]
     );
+    backup.scheduleBackup();
     res.json(getComplaint(id));
   }));
 
@@ -335,6 +517,7 @@ export function createApi(db) {
     const cur = get('SELECT id FROM complaints WHERE id = ?', [id]);
     if (!cur) return res.status(404).json({ error: '投诉记录不存在' });
     run('DELETE FROM complaints WHERE id = ?', [id]);
+    backup.scheduleBackup();
     res.json({ ok: true });
   }));
 
@@ -589,11 +772,13 @@ export function createApi(db) {
       leaves: all('SELECT id FROM leave_records').length,
       complaints: all('SELECT id FROM complaints').length,
     };
+    backup.scheduleBackup();
     res.json({ ok: true, counts });
   }));
 
   r.post('/seed/reset', wrap((req, res) => {
     seed(db, { reset: true });
+    backup.scheduleBackup();
     res.json({ ok: true });
   }));
 

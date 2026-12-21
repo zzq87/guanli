@@ -9,6 +9,7 @@ data/
 *.db-wal
 *.sqlite
 *.sqlite3
+*.enc
 
 # 内部资料：工作日志、方案文档、截图
 .workbuddy-ai/

@@ -1,8 +1,16 @@
 async function request(url, options = {}) {
   const res = await fetch(url, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(options.headers || {}),
+    },
   });
+  if (res.status === 401 && window.location.pathname !== '/unlock') {
+    window.location.assign('/unlock');
+    throw new Error('会话已锁定，请重新解锁');
+  }
   if (!res.ok) {
     let msg = `请求失败（${res.status}）`;
     try {

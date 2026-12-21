@@ -25,7 +25,14 @@ export function initSchema(db) {
       name TEXT NOT NULL,
       note TEXT NOT NULL DEFAULT '',
       active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      phone_enc TEXT NOT NULL DEFAULT '',
+      address_enc TEXT NOT NULL DEFAULT '',
+      id_number_enc TEXT NOT NULL DEFAULT '',
+      emergency_phone_enc TEXT NOT NULL DEFAULT '',
+      hire_date TEXT NOT NULL DEFAULT '',
+      leave_date TEXT NOT NULL DEFAULT '',
+      employee_no TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS attendance (
@@ -73,6 +80,21 @@ export function initSchema(db) {
   const empCols = db.prepare('PRAGMA table_info(employees)').all();
   if (empCols.some((c) => c.name === 'group_label')) {
     db.exec('ALTER TABLE employees DROP COLUMN group_label');
+  }
+
+  // 兼容旧库：补齐员工资料字段（敏感字段存密文，日期/工号明文）
+  const empColNames = new Set(db.prepare('PRAGMA table_info(employees)').all().map((c) => c.name));
+  const newEmpCols = [
+    ['phone_enc', "TEXT NOT NULL DEFAULT ''"],
+    ['address_enc', "TEXT NOT NULL DEFAULT ''"],
+    ['id_number_enc', "TEXT NOT NULL DEFAULT ''"],
+    ['emergency_phone_enc', "TEXT NOT NULL DEFAULT ''"],
+    ['hire_date', "TEXT NOT NULL DEFAULT ''"],
+    ['leave_date', "TEXT NOT NULL DEFAULT ''"],
+    ['employee_no', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [col, def] of newEmpCols) {
+    if (!empColNames.has(col)) db.exec(`ALTER TABLE employees ADD COLUMN ${col} ${def}`);
   }
 
   // 兼容旧库：补 leave_id 列（记录该条考勤由哪条休班记录自动标记）
