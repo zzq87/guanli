@@ -139,7 +139,8 @@ export default function Dashboard() {
   return (
     <div>
       <PageHeader title="数据面板" desc={data ? `统计区间：${data.range.start} ~ ${data.range.end}` : '统计区间加载中…'}>
-        <button type="button" className="btn-primary" onClick={() => setAddOpen(true)}>
+        {/* 手机端改用底部悬浮按钮，页头按钮只在桌面显示 */}
+        <button type="button" className="btn-primary hidden lg:inline-flex" onClick={() => setAddOpen(true)}>
           <IconPlus className="w-4 h-4" />快速添加记录
         </button>
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
@@ -360,6 +361,18 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* 手机端单手可达：底部导航栏上方的悬浮按钮 */}
+      <button
+        type="button"
+        onClick={() => setAddOpen(true)}
+        style={{ bottom: 'calc(5rem + env(safe-area-inset-bottom))' }}
+        className="fixed right-4 z-40 inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 active:bg-indigo-700 lg:hidden"
+        aria-label="快速添加记录"
+      >
+        <IconPlus className="w-5 h-5" />
+        快速记录
+      </button>
 
       <QuickAddModal
         open={addOpen}

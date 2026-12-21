@@ -23,11 +23,11 @@ const DOT = { 出勤: 'bg-emerald-500', 迟到: 'bg-amber-500', 请假: 'bg-blue
 /* ---------- 快速登记 ---------- */
 function QuickModal({ open, onClose, employees, onSaved }) {
   const toast = useToast();
-  const [form, setForm] = useState({ date: todayStr(), employee_id: '', status: '出勤', note: '' });
+  const [form, setForm] = useState({ date: todayStr(), employee_id: '', status: '迟到', note: '' });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open) setForm({ date: todayStr(), employee_id: employees[0] ? String(employees[0].id) : '', status: '出勤', note: '' });
+    if (open) setForm({ date: todayStr(), employee_id: employees[0] ? String(employees[0].id) : '', status: '迟到', note: '' });
   }, [open, employees]);
 
   const submit = async () => {
@@ -101,14 +101,14 @@ function QuickModal({ open, onClose, employees, onSaved }) {
 function BatchModal({ open, onClose, employees, onSaved }) {
   const toast = useToast();
   const [ids, setIds] = useState([]);
-  const [form, setForm] = useState({ start_date: '', end_date: '', status: '出勤', note: '', weekdays_only: false, skip_existing: true });
+  const [form, setForm] = useState({ start_date: '', end_date: '', status: '迟到', note: '', weekdays_only: false, skip_existing: true });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (open) {
       const b = monthBounds(curMonth());
       setIds(employees.map((e) => e.id));
-      setForm({ start_date: b.start, end_date: todayStr(), status: '出勤', note: '', weekdays_only: false, skip_existing: true });
+      setForm({ start_date: b.start, end_date: todayStr(), status: '迟到', note: '', weekdays_only: false, skip_existing: true });
     }
   }, [open, employees]);
 
@@ -220,7 +220,7 @@ function BatchModal({ open, onClose, employees, onSaved }) {
 /* ---------- 单元格编辑 ---------- */
 function EditCellModal({ cell, onClose, onSaved }) {
   const toast = useToast();
-  const [status, setStatus] = useState('出勤');
+  const [status, setStatus] = useState('迟到');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -411,7 +411,7 @@ export default function Attendance() {
       employee_name: emp.name,
       date,
       record: rec || null,
-      status: rec ? rec.status : '出勤',
+      status: rec ? rec.status : '迟到',
       note: rec ? rec.note : '',
     });
   };
@@ -598,17 +598,20 @@ export default function Attendance() {
                       const rec = recMap.get(`${emp.id}_${d}`);
                       const wd = parseDate(d).getDay();
                       const weekend = wd === 0 || wd === 6;
+                      // 未登记且已到/过去的日期，默认显示「出勤」；未来日期留空。
+                      const autoPresent = !rec && d <= todayStr();
+                      const shown = rec ? rec.status : (autoPresent ? '出勤' : null);
                       return (
                         <td key={d} className={`p-[2px] text-center ${weekend ? 'bg-slate-50/50' : ''}`}>
                           <button
                             type="button"
                             onClick={() => openCell(emp, d)}
-                            title={rec ? `${emp.name} ${d} ${rec.status}${rec.note ? ' · ' + rec.note : ''}` : `${emp.name} ${d} 未登记，点击登记`}
+                            title={rec ? `${emp.name} ${d} ${rec.status}${rec.note ? ' · ' + rec.note : ''}` : (autoPresent ? `${emp.name} ${d} 默认出勤，点击修改` : `${emp.name} ${d} 未到，点击登记`)}
                             className={`w-[26px] h-[26px] rounded-md text-[11px] font-medium flex items-center justify-center mx-auto transition ${
-                              rec ? (CELL[rec.status] || 'bg-slate-100 text-slate-600') : 'text-slate-300 hover:bg-indigo-50 hover:text-indigo-500'
+                              shown ? (CELL[shown] || 'bg-slate-100 text-slate-600') : 'text-slate-300 hover:bg-indigo-50 hover:text-indigo-500'
                             }`}
                           >
-                            {rec ? (SHORT[rec.status] || rec.status.slice(0, 1)) : '·'}
+                            {shown ? (SHORT[shown] || shown.slice(0, 1)) : '·'}
                           </button>
                         </td>
                       );
@@ -633,7 +636,7 @@ export default function Attendance() {
                 {s}
               </span>
             ))}
-            <span className="ml-auto">点击任意格子登记 / 修改；周末列浅灰显示</span>
+            <span className="ml-auto">未登记日期（含周末）默认出勤，点击格子可修改；周末列浅灰显示</span>
           </div>
         </div>
       ) : (

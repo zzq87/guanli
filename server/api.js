@@ -538,6 +538,28 @@ export function createApi(db) {
     const { start, end } = resolveRange(String(req.query.range || 'month'));
     const dayCount = inclusiveDays(start, end);
 
+    // 未单独登记的「员工 × 日期」默认视为「出勤」。只补到今天，不生成未来日期；
+    // 在职员工且日期落在入职/离职范围内的才算默认出勤。
+    const today = todayStr();
+    const empAll = all('SELECT id, hire_date, leave_date, active FROM employees ORDER BY id');
+    const explicitPairs = new Set(
+      all('SELECT employee_id, date FROM attendance WHERE date BETWEEN ? AND ?', [start, end])
+        .map((x) => `${x.employee_id}|${x.date}`)
+    );
+    const implicitByDay = new Map();
+    const implicitByEmp = new Map();
+    for (const e of empAll) {
+      if (Number(e.active) !== 1) continue;
+      for (let d = start; d <= end; d = addDays(d, 1)) {
+        if (d > today) continue;
+        if (e.hire_date && d < e.hire_date) continue;
+        if (e.leave_date && d > e.leave_date) continue;
+        if (explicitPairs.has(`${e.id}|${d}`)) continue;
+        implicitByDay.set(d, (implicitByDay.get(d) || 0) + 1);
+        implicitByEmp.set(Number(e.id), (implicitByEmp.get(Number(e.id)) || 0) + 1);
+      }
+    }
+
     const rows = all(
       `SELECT a.date, a.status, COUNT(*) AS c FROM attendance a JOIN employees e ON e.id = a.employee_id
        WHERE a.date BETWEEN ? AND ? GROUP BY a.date, a.status`,
@@ -566,6 +588,11 @@ export function createApi(db) {
       if (idx === undefined) continue;
       if (buckets[idx][row.status] !== undefined) buckets[idx][row.status] += Number(row.c);
     }
+    // 合并默认出勤到对应日期（或周）桶
+    for (const [d, c] of implicitByDay) {
+      const idx = bucketIndex.get(bucketKeyOf(d));
+      if (idx !== undefined) buckets[idx].出勤 += c;
+    }
 
     const totals = { total: 0, present: 0, late: 0, leave: 0 };
     for (const b of buckets) {
@@ -586,7 +613,6 @@ export function createApi(db) {
         [start, end]
       ).c
     );
-    const today = todayStr();
     const todayAbnormal = all(
       `SELECT a.id, a.date, a.status, a.note, e.name AS employee_name
        FROM attendance a JOIN employees e ON e.id = a.employee_id
@@ -633,8 +659,9 @@ export function createApi(db) {
     const compMap = new Map(compAgg.map((x) => [Number(x.employee_id), Number(x.cnt || 0)]));
     const employeeStats = empRows.map((e) => {
       const a = attMap.get(Number(e.id)) || {};
-      const total = Number(a.total || 0);
-      const present = Number(a.present || 0);
+      const implicit = implicitByEmp.get(Number(e.id)) || 0;
+      const total = Number(a.total || 0) + implicit;
+      const present = Number(a.present || 0) + implicit;
       return {
         employee_id: Number(e.id),
         name: e.name,

@@ -18,7 +18,7 @@ export default function QuickAddModal({ open, onClose, employees, onSaved }) {
   const [tab, setTab] = useState('attendance');
   const [saving, setSaving] = useState(false);
 
-  const [att, setAtt] = useState({ employee_id: '', date: '', status: '出勤', note: '' });
+  const [att, setAtt] = useState({ employee_id: '', date: '', status: '迟到', note: '' });
   const [lv, setLv] = useState({ employee_id: '', type: '休班', start_date: '', end_date: '', days: 1, note: '', sync: true });
   const [cp, setCp] = useState({ customer_name: '', employee_id: '', happened_at: '', content: '', note: '' });
   const lastDates = useRef('');
@@ -28,7 +28,7 @@ export default function QuickAddModal({ open, onClose, employees, onSaved }) {
     const t = todayStr();
     const first = employees[0] ? String(employees[0].id) : '';
     setTab('attendance');
-    setAtt({ employee_id: first, date: t, status: '出勤', note: '' });
+    setAtt({ employee_id: first, date: t, status: '迟到', note: '' });
     lastDates.current = '';
     setLv({ employee_id: first, type: '休班', start_date: t, end_date: t, days: 1, note: '', sync: true });
     setCp({ customer_name: '', employee_id: '', happened_at: t, content: '', note: '' });
