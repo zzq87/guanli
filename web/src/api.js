@@ -1,0 +1,36 @@
+async function request(url, options = {}) {
+  const res = await fetch(url, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+  });
+  if (!res.ok) {
+    let msg = `请求失败（${res.status}）`;
+    try {
+      const j = await res.json();
+      if (j && j.error) msg = j.error;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(msg);
+  }
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('application/json') ? res.json() : res.text();
+}
+
+export const api = {
+  get: (url) => request(url),
+  post: (url, body) => request(url, { method: 'POST', body: JSON.stringify(body ?? {}) }),
+  put: (url, body) => request(url, { method: 'PUT', body: JSON.stringify(body ?? {}) }),
+  del: (url) => request(url, { method: 'DELETE' }),
+};
+
+// 把对象拼成查询串，自动跳过空值
+export function qs(params = {}) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue;
+    sp.set(k, v);
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
