@@ -125,12 +125,8 @@ await send('Page.navigate', { url: BASE + '/' });
 await sleep(2200);
 await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('快速添加记录')).click()`);
 await sleep(600);
-check('首页弹出快速添加弹窗（不跳页）', await ev(`location.pathname === '/' && document.body.innerText.includes('快速添加记录') && document.body.innerText.includes('记考勤') && document.body.innerText.includes('记休班') && document.body.innerText.includes('记投诉')`));
+check('首页弹出快速添加弹窗（两段 Tab，不跳页）', await ev(`location.pathname === '/' && document.body.innerText.includes('快速添加记录') && document.body.innerText.includes('记考勤') && document.body.innerText.includes('记投诉') && !document.body.innerText.includes('记休班')`));
 await shot('m-quickadd-attendance');
-await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '记休班').click()`);
-await sleep(400);
-check('切到「记休班」表单', await ev(`document.body.innerText.includes('开始日期') && document.body.innerText.includes('同步把这几天的考勤标记为')`));
-await shot('m-quickadd-leave');
 await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '记投诉').click()`);
 await sleep(400);
 check('切到「记投诉」表单', await ev(`document.body.innerText.includes('投诉客户') && document.body.innerText.includes('被投诉员工') && document.body.innerText.includes('事由')`));
@@ -139,7 +135,7 @@ await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.trim(
 await sleep(300);
 await ev(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '保存').click()`);
 await sleep(1200);
-check('保存考勤成功：弹窗关闭并出现提示', await ev(`!document.body.innerText.includes('记休班') && document.body.innerText.includes('已保存考勤记录')`));
+check('保存考勤成功：弹窗关闭并出现提示', await ev(`!document.body.innerText.includes('记投诉') && document.body.innerText.includes('已保存考勤记录')`));
 await shot('m-quickadd-saved');
 
 console.log(errors.length ? `\nCONSOLE ERRORS:\n${errors.join('\n')}` : '\nno console errors');

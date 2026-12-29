@@ -11,6 +11,14 @@ export default defineConfig({
   build: {
     outDir: path.join(__dirname, 'dist'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) return 'echarts';
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     port: 5173,

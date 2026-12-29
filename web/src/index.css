@@ -4,6 +4,9 @@
 
 :root {
   color-scheme: light;
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --ease-ui: cubic-bezier(0.2, 0, 0, 1);
 }
 
 html,
@@ -50,16 +53,16 @@ body {
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap active:scale-[0.98] duration-75;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm active:scale-[0.98] duration-75;
   }
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap bg-white text-slate-700 border border-slate-200 hover:bg-slate-50;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 active:scale-[0.98] duration-75;
   }
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap bg-white text-rose-600 border border-rose-200 hover:bg-rose-50;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap bg-white text-rose-600 border border-rose-200 hover:bg-rose-50 active:scale-[0.98] duration-75;
   }
   .btn-sm {
     @apply px-2.5 py-1.5 text-xs;
@@ -76,5 +79,50 @@ body {
   }
   .td {
     @apply px-3 py-2.5 text-sm text-slate-700 align-middle;
+  }
+}
+
+/* Modal / Toast 进出场：仅过渡 opacity 与 transform，不触发 layout 重排 */
+.ui-modal-backdrop,
+.ui-modal-panel,
+.ui-toast-item {
+  transition-property: opacity, transform;
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-ui);
+  will-change: opacity, transform;
+}
+.ui-toast-item {
+  transition-duration: var(--dur-fast);
+}
+.ui-modal-backdrop[data-state='open'],
+.ui-modal-panel[data-state='open'],
+.ui-toast-item[data-state='open'] {
+  opacity: 1;
+  transform: translateY(0);
+}
+.ui-modal-backdrop[data-state='closed'],
+.ui-modal-panel[data-state='closed'],
+.ui-toast-item[data-state='closed'] {
+  opacity: 0;
+}
+.ui-modal-panel[data-state='closed'],
+.ui-toast-item[data-state='closed'] {
+  transform: translateY(8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .ui-modal-backdrop[data-state],
+  .ui-modal-panel[data-state],
+  .ui-toast-item[data-state],
+  [class*='scale-']:active {
+    transform: none !important;
   }
 }
