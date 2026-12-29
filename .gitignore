@@ -5,11 +5,14 @@ web/dist/
 # 真实业务数据（含员工姓名、投诉内容等隐私，绝不提交）
 data/
 *.db
-*.db-shm
-*.db-wal
+*.db-*
+*.db-journal
 *.sqlite
+*.sqlite-*
 *.sqlite3
 *.enc
+backup-*.json
+*-backup*.json
 
 # 内部资料：工作日志、方案文档、截图
 .workbuddy-ai/
